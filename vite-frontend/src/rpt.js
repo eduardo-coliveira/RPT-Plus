@@ -534,7 +534,7 @@ function hasUnprocessedCodeChanges() {
   return workflowState.submittedCode.trim() !== workflowState.diagnosedCodeSnapshot.trim();
 }
 
-const DIAGNOSIS_TIMEOUT_MESSAGE = 'Timeout error when compiling code. Try again.';
+const DIAGNOSIS_TIMEOUT_MESSAGE = 'Timeout error when compiling code. Try again!';
 
 const msgtype = {
   FAILURE: 0,

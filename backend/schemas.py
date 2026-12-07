@@ -157,11 +157,6 @@ class SuggestedRefactoringWithHints(BaseModel):
     targeted_hint: str = Field(
         ..., description="A detailed textual explanation of the suggested refactoring. It must NOT include code."
     )
-    # concrete_hint: Optional[str] = Field(
-    #     default=None,
-    #     # description="An example or nearly complete suggestion that demonstrates how the code might be changed (e.g., 'Try replacing this if-else chain with a dictionary lookup')."
-    #     description="The refactored code only. No textual explanation."
-    # )
 
 class SuggestedRefactoringsWithHints(BaseModel):
     suggestions: List[SuggestedRefactoringWithHints] = Field(
@@ -195,11 +190,6 @@ class SuggestedRefactoringCodeFix(BaseModel):
     targeted_hint: str = Field(
         ..., description="A detailed textual explanation of how to make code functionally correct again. It must NOT include code."
     )
-    # concrete_hint: Optional[str] = Field(
-    #     default=None,
-    #     # description="An example or nearly complete suggestion that demonstrates how the code might be changed (e.g., 'Try replacing this if-else chain with a dictionary lookup')."
-    #     description="The refactored code only. No textual explanation."
-    # )
 
 
 class SuggestedRefactoringsStepBased(BaseModel):
