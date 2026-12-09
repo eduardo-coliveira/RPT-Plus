@@ -16,7 +16,7 @@ RETRY_DELAY_SECONDS = 1
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 # One session keeps the HTTPS connection to Judge0 open between submissions.
-session = requests.Session()
+# session = requests.Session()
 
 
 class Judge0TimeoutError(Exception):
@@ -44,7 +44,8 @@ def submit_to_judge0(source_code: str, language: str = "java"):
     for attempt in range(1, MAX_ATTEMPTS + 1):
         is_last_attempt = attempt == MAX_ATTEMPTS
         try:
-            response = session.post(
+            # response = session.post(
+            response = requests.post(
                 f"{JUDGE0_URL}?wait=true",
                 json=payload,
                 timeout=REQUEST_TIMEOUT_SECONDS,

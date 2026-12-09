@@ -24,7 +24,8 @@ def _stub_judge0(monkeypatch, result=None, error=None):
     judge0_response.raise_for_status.return_value = None
     judge0_response.json.return_value = result
     judge0_post = Mock(side_effect=error) if error is not None else Mock(return_value=judge0_response)
-    monkeypatch.setattr(judge0.session, "post", judge0_post)
+    # monkeypatch.setattr(judge0.session, "post", judge0_post)
+    monkeypatch.setattr(judge0.requests, "post", judge0_post)
     return judge0_post
 
 
@@ -331,7 +332,8 @@ def test_run_code_translates_mocked_judge0_response(client, monkeypatch):
         "compile_output": "compiler output",
     }
     judge0_post = Mock(return_value=judge0_response)
-    monkeypatch.setattr(judge0.session, "post", judge0_post)
+    # monkeypatch.setattr(judge0.session, "post", judge0_post)
+    monkeypatch.setattr(judge0.requests, "post", judge0_post)
 
     response = client.post("/run_code", json={"code": "public class Main {}"})
 
@@ -657,14 +659,16 @@ def test_judge0_retries_rate_limited_responses_then_succeeds(monkeypatch):
     rate_limited = Mock(status_code=429)
     succeeded = Mock(status_code=200)
     succeeded.json.return_value = {"stdout": "ok"}
-    monkeypatch.setattr(judge0.session, "post", Mock(side_effect=[rate_limited, succeeded]))
+    # monkeypatch.setattr(judge0.session, "post", Mock(side_effect=[rate_limited, succeeded]))
+    monkeypatch.setattr(judge0.requests, "post", Mock(side_effect=[rate_limited, succeeded]))
 
     assert judge0.submit_to_judge0("code", "java") == {"stdout": "ok"}
 
 
 def test_judge0_reports_unavailable_after_repeated_server_errors(monkeypatch):
     monkeypatch.setattr(judge0.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(judge0.session, "post", Mock(return_value=Mock(status_code=503)))
+    # monkeypatch.setattr(judge0.session, "post", Mock(return_value=Mock(status_code=503)))
+    monkeypatch.setattr(judge0.requests, "post", Mock(return_value=Mock(status_code=503)))
 
     with pytest.raises(judge0.Judge0UnavailableError):
         judge0.submit_to_judge0("code", "java")

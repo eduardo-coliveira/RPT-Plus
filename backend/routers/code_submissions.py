@@ -1,5 +1,7 @@
 """Routes for running and diagnosing submitted code."""
 
+from fastapi.concurrency import run_in_threadpool
+
 from fastapi import APIRouter, Request
 
 from backend.routers.exercises import find_exercise
@@ -51,7 +53,10 @@ async def diagnose_code_submission(request_data: DiagnoseRequest, request: Reque
     full_code = build_execution_harness(request_data.submitted_code, exercise)
 
     try:
-        judge_result = submit_to_judge0(full_code, exercise.language)
+        # judge_result = submit_to_judge0(full_code, exercise.language)
+        judge_result = await run_in_threadpool(
+            submit_to_judge0, full_code, exercise.language
+        )
         return interpret_execution_result(judge_result, exercise)
     except (Judge0TimeoutError, Judge0UnavailableError) as error:
         return {"status": "timeout", "message": str(error)}

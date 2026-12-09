@@ -1,5 +1,7 @@
 """Routes for hints and refactoring feedback."""
 
+from fastapi.concurrency import run_in_threadpool
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -23,7 +25,12 @@ async def generate_hint_tree(request_data: HintRequest, request: Request):
     try:
         prompt_data = build_prompt_context(request_data, exercise)
         prompt_data["hint_group"] = request_data.hint_group
-        suggested = request.app.state.client_wrapper.request_structured_response("SUGGESTED", prompt_data)
+        # suggested = request.app.state.client_wrapper.request_structured_response("SUGGESTED", prompt_data)
+        suggested = await run_in_threadpool(
+            request.app.state.client_wrapper.request_structured_response,
+            "SUGGESTED",
+            prompt_data,
+        )
 
         tree = build_hint_tree([suggestion.model_dump() for suggestion in suggested.suggestions])
         return {
@@ -43,7 +50,13 @@ async def generate_refactoring_feedback(request_data: DiagnoseRequest, request: 
 
     try:
         prompt_data = build_prompt_context(request_data, exercise)
-        present = request.app.state.client_wrapper.request_structured_response("PRESENT", prompt_data)
+        # present = request.app.state.client_wrapper.request_structured_response("PRESENT", prompt_data)
+        present = await run_in_threadpool(
+            request.app.state.client_wrapper.request_structured_response,
+            "PRESENT",
+            prompt_data,
+        )
+        
         return {
             "present_refactorings": present.present_refactorings,
             "refactor_steps": present.steps,
@@ -60,6 +73,12 @@ async def generate_non_equivalence_feedback_response(request_data: DiagnoseReque
     exercise = find_exercise(request_data.exercise_id, request.app.state.exercises)
 
     try:
-        return generate_non_equivalence_feedback(request_data, exercise, request.app.state.client_wrapper)
+        # return generate_non_equivalence_feedback(request_data, exercise, request.app.state.client_wrapper)
+        return await run_in_threadpool(
+            generate_non_equivalence_feedback,
+            request_data,
+            exercise,
+            request.app.state.client_wrapper,
+        )
     except Exception as error:
         return {"error": str(error)}
