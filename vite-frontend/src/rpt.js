@@ -235,6 +235,11 @@ async function processCorrectDiagnosis() {
   );
   workflowState.lastKnownFunctionalCode = workflowState.submittedCode;
 
+  if (!feedback || feedback.error) {
+    showFeedbackMessage(FEEDBACK_UNAVAILABLE_MESSAGE, msgtype.WARNING);
+    return feedback;
+  }
+
   if (feedback?.present_refactorings === false) {
     showFeedbackMessage(feedback.general_feedback || 'No structural or logic changes were found.', msgtype.WARNING);
   } else if (feedback?.refactor_steps?.length > 0) {
@@ -437,7 +442,9 @@ async function processNonEquivalentDiagnosis(data, submission) {
       msgtype.FAILURE,
       requestNonEquivalentFeedback(data),
     );
-    data.notEquivalentFeedback = feedback;
+    // A failed response is not cached, so running the same code again requests feedback again.
+    if (!feedback || feedback.error) feedback = null;
+    else data.notEquivalentFeedback = feedback;
   }
 
   // A replayed diagnosis has no submission, so it is not logged again.
@@ -446,8 +453,12 @@ async function processNonEquivalentDiagnosis(data, submission) {
     await recordUserAction('Diagnose', {
       ...submission,
       code_status: 'notequiv',
-      feedback: feedback?.error_summary || JSON.stringify(feedback) || null,
+      feedback: feedback?.error_summary || (feedback && JSON.stringify(feedback)) || null,
     });
+  }
+  if (!feedback) {
+    showFeedbackMessage(FEEDBACK_UNAVAILABLE_MESSAGE, msgtype.WARNING);
+    return;
   }
   document.getElementById('feedbackContainer').appendChild(
     rptView.createNonEquivalentFeedbackChip(
@@ -535,6 +546,7 @@ function hasUnprocessedCodeChanges() {
 }
 
 const DIAGNOSIS_TIMEOUT_MESSAGE = 'Timeout error when compiling code. Try again!';
+const FEEDBACK_UNAVAILABLE_MESSAGE = 'Feedback is temporarily unavailable. Click Run again to retry.';
 
 const msgtype = {
   FAILURE: 0,

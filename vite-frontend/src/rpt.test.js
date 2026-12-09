@@ -100,10 +100,13 @@ describe('exercise and hint workflows', () => {
       general_feedback: 'No structural changes were found.',
     },
     notEquivalentFeedback = { summary: 'The change alters behavior.' },
+    notEquivalentFeedbacks,
   } = {}) {
     const requests = [];
     const diagnosisResponses = diagnoses ?? [diagnosis];
+    const notEquivalentResponses = notEquivalentFeedbacks ?? [notEquivalentFeedback];
     let diagnosisIndex = 0;
+    let notEquivalentIndex = 0;
     const fetchMock = vi.fn(async (url, options = {}) => {
       requests.push({ url, options });
       if (url === '/exercises') {
@@ -124,7 +127,10 @@ describe('exercise and hint workflows', () => {
         return { json: async () => hints };
       }
       if (url === '/correct_feedback') return { json: async () => correctFeedback };
-      if (url === '/notequiv_feedback') return { json: async () => notEquivalentFeedback };
+      if (url === '/notequiv_feedback') {
+        const result = notEquivalentResponses[Math.min(notEquivalentIndex++, notEquivalentResponses.length - 1)];
+        return { json: async () => result };
+      }
       if (url === '/log_action') return { json: async () => ({ status: 'ok' }) };
       throw new Error(`Unexpected frontend request: ${url}`);
     });
@@ -462,6 +468,49 @@ describe('exercise and hint workflows', () => {
       code_status: 'notequiv',
       feedback: JSON.stringify({ summary: 'The change alters behavior.' }),
     });
+  });
+
+  it('does not cache failed behavior-change feedback, so running the same code again retries it', async () => {
+    const { requests } = mockBackend({
+      diagnoses: [{ status: 'notequiv', reason: 'Expected true, got false' }],
+      notEquivalentFeedbacks: [{ error: 'Rate limit exceeded' }, { summary: 'The change alters behavior.' }],
+    });
+    const feedbackRequests = () => requests.filter(({ url }) => url === '/notequiv_feedback');
+    const container = document.getElementById('feedbackContainer');
+
+    await startTutor(requests);
+    editor.setValue('code1');
+    document.getElementById('runBtn').click();
+    await vi.waitFor(() => expect(container.textContent).toContain('Feedback is temporarily unavailable'));
+    expect(feedbackRequests()).toHaveLength(1);
+    const loggedActions = requests.filter(({ url }) => url === '/log_action').map(({ options }) => JSON.parse(options.body));
+    expect(loggedActions).toHaveLength(1);
+    expect(loggedActions[0]).toMatchObject({ action: 'Diagnose', code_status: 'notequiv', feedback: null });
+
+    document.getElementById('runBtn').click();
+    await vi.waitFor(() => expect(container.textContent).toContain('The change alters behavior.'));
+    expect(feedbackRequests()).toHaveLength(2);
+    expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(1);
+  });
+
+  it('shows a retry message when correct-code feedback fails, and requests it again on the next run', async () => {
+    const { requests } = mockBackend({ correctFeedback: { error: 'Rate limit exceeded' } });
+    const feedbackRequests = () => requests.filter(({ url }) => url === '/correct_feedback');
+    const container = document.getElementById('feedbackContainer');
+
+    await startTutor(requests);
+    editor.setValue('code1');
+    document.getElementById('runBtn').click();
+    await vi.waitFor(() => expect(container.textContent).toContain('Feedback is temporarily unavailable'));
+    expect(container.textContent).not.toContain('No additional improvements detected.');
+    expect(feedbackRequests()).toHaveLength(1);
+    const loggedActions = requests.filter(({ url }) => url === '/log_action').map(({ options }) => JSON.parse(options.body));
+    expect(loggedActions).toHaveLength(1);
+    expect(loggedActions[0]).toMatchObject({ action: 'Diagnose', code_status: 'correct', feedback: null });
+
+    document.getElementById('runBtn').click();
+    await vi.waitFor(() => expect(feedbackRequests()).toHaveLength(2));
+    expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(1);
   });
 
   it('logs the previous and last correct code across consecutive submissions', async () => {
