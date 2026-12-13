@@ -182,7 +182,14 @@
     editor.session.setMode("ace/mode/csharp");
     editor.setShowPrintMargin(false);
 
-    // editor.on("paste", (e) => { e.text = ""; });
+    editor.on("paste", (e) => { e.text = ""; });
+
+    for (const type of ["copy", "cut", "contextmenu"]) {
+      editor.container.addEventListener(type, (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }, true);
+    }
 
     document.getElementById("editor").style.fontSize = "13px";
 
