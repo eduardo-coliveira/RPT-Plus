@@ -8,6 +8,7 @@ JUDGE0_URL = "https://ce.judge0.com/submissions"
 LANGUAGE_CONFIGS = {
     "java": {"language_id": 62, "name": "java", "version": "13.0.1"},
     "csharp": {"language_id": 51, "name": "csharp", "version": "6.6.0.161"},
+    "python": {"language_id":113, "name": "python", "version": "3.14.0"},
 }
 # (connect, read) seconds; the read timeout covers Judge0 compiling and running the code.
 REQUEST_TIMEOUT_SECONDS = (5, 20)

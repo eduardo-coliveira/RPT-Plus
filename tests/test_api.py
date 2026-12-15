@@ -33,6 +33,14 @@ def _first_exercise(client):
     return next(iter(client.app.state.exercises.values()))
 
 
+@pytest.fixture(params=[("java", "Java"), ("csharp", "C#"), ("python", "Python")])
+def feedback_exercise(client, request):
+    language, display_name = request.param
+    exercise = next(iter(exercises.load_exercise_catalog(language).values()))
+    client.app.state.exercises = {exercise.id: exercise}
+    return exercise, display_name
+
+
 def test_list_exercises_returns_ids_and_descriptions(client):
     response = client.get("/exercises")
 
@@ -59,12 +67,14 @@ def test_get_exercise_returns_known_exercise(client):
     assert response.json() == client.app.state.exercises[exercise_id].model_dump()
 
 
-def test_list_exercises_filters_by_language(client):
-    response = client.get("/exercises?language=csharp")
+@pytest.mark.parametrize("language", ["java", "csharp", "python"])
+def test_list_exercises_filters_by_language(client, language):
+    client.app.state.exercises = exercises.load_exercise_catalog()
+    response = client.get(f"/exercises?language={language}")
 
     assert response.status_code == 200
     assert response.json()
-    assert {exercise["language"] for exercise in response.json()} == {"csharp"}
+    assert {exercise["language"] for exercise in response.json()} == {language}
 
 
 def test_get_exercise_returns_404_for_unknown_id(client):
@@ -360,7 +370,8 @@ def test_run_code_translates_mocked_judge0_response(client, monkeypatch):
     )
 
 
-def test_correct_feedback_uses_stubbed_llm(client, monkeypatch):
+def test_correct_feedback_uses_stubbed_llm(client, monkeypatch, feedback_exercise):
+    exercise, language_name = feedback_exercise
     llm = Mock()
     llm.request_structured_response.return_value = SimpleNamespace(
         present_refactorings=False,
@@ -368,11 +379,10 @@ def test_correct_feedback_uses_stubbed_llm(client, monkeypatch):
         general_feedback="No structural changes were found.",
     )
     monkeypatch.setattr(client.app.state, "client_wrapper", llm)
-    exercise_id = next(iter(client.app.state.exercises))
 
     response = client.post(
         "/correct_feedback",
-        json={"exercise_id": exercise_id, "submitted_code": "public static void run() {}"},
+        json={"exercise_id": exercise.id, "submitted_code": exercise.start_method},
     )
 
     assert response.status_code == 200
@@ -384,10 +394,10 @@ def test_correct_feedback_uses_stubbed_llm(client, monkeypatch):
     llm.request_structured_response.assert_called_once()
     assert llm.request_structured_response.call_args.args[0] == "PRESENT"
     assert llm.request_structured_response.call_args.args[1] == {
-        "submitted_code": "public static void run() {}",
+        "submitted_code": exercise.start_method,
         "previous_code": "",
-        "method_explanation": client.app.state.exercises[exercise_id].description,
-        "language": "C#",
+        "method_explanation": exercise.description,
+        "language": language_name,
     }
 
 
@@ -435,7 +445,8 @@ def test_diagnose_reports_the_first_failing_test(client, monkeypatch):
 
 
 def test_diagnose_accepts_all_matching_test_results_and_sends_generated_program(client, monkeypatch):
-    exercise = _first_exercise(client)
+    exercise = next(iter(exercises.load_exercise_catalog("csharp").values()))
+    client.app.state.exercises = {exercise.id: exercise}
     submitted_code = "public static bool isOvenReady(int temperature) { return true; }"
     stdout = "\n".join(
         f"TEST_RESULT:{index}|expected={test.expected}|actual={test.expected}"
@@ -474,9 +485,22 @@ def test_run_code_supports_csharp_and_reports_runtime_metadata(client, monkeypat
     assert judge0_post.call_args.kwargs["json"]["language_id"] == 51
 
 
-def test_diagnose_builds_and_submits_csharp_harness(client, monkeypatch):
-    exercise = next(item for item in client.app.state.exercises.values() if item.language == "csharp")
-    judge0_post = _stub_judge0(monkeypatch, {"status": {"id": 3}, "stdout": "TEST_RESULT:0|expected=false|actual=false"})
+@pytest.mark.parametrize(
+    ("language", "harness_fragment"),
+    [
+        ("java", "public class Main"),
+        ("csharp", "public class Program"),
+        ("python", "exec(_rpt_submission, globals())"),
+    ],
+)
+def test_diagnose_builds_and_submits_language_harness(client, monkeypatch, language, harness_fragment):
+    exercise = next(iter(exercises.load_exercise_catalog(language).values()))
+    client.app.state.exercises = {exercise.id: exercise}
+    stdout = "\n".join(
+        f"TEST_RESULT:{index}|expected={test.expected}|actual={test.expected}"
+        for index, test in enumerate(exercise.tests)
+    )
+    judge0_post = _stub_judge0(monkeypatch, {"status": {"id": 3}, "stdout": stdout})
 
     response = client.post(
         "/diagnose",
@@ -485,10 +509,8 @@ def test_diagnose_builds_and_submits_csharp_harness(client, monkeypatch):
 
     assert response.json() == {"status": "correct"}
     submitted = judge0_post.call_args.kwargs["json"]
-    assert submitted["language_id"] == 51
-    assert "public class Program" in submitted["source_code"]
-    assert "public static void Main(string[] args)" in submitted["source_code"]
-    assert "System.Console.WriteLine" in submitted["source_code"]
+    assert submitted["language_id"] == judge0.LANGUAGE_CONFIGS[language]["language_id"]
+    assert harness_fragment in submitted["source_code"]
 
 
 @pytest.mark.parametrize(
@@ -526,14 +548,14 @@ def test_diagnose_returns_error_when_judge0_request_fails(client, monkeypatch):
     assert response.json() == {"status": "error", "message": "Judge0 unavailable"}
 
 
-def test_hint_tree_passes_prompt_fields_to_llm_and_returns_tree(client, monkeypatch):
-    exercise_id = _first_exercise(client).id
+def test_hint_tree_passes_prompt_fields_to_llm_and_returns_tree(client, monkeypatch, feedback_exercise):
+    exercise, language_name = feedback_exercise
     suggestion = SuggestedRefactoringWithHints(
         title="Use a range check",
         suggestion="Express the boundaries directly.",
         reason="The condition is easier to scan.",
-        target_code="if (temperature >= 150 && temperature <= 250)",
-        refactored_code="return temperature >= 150 && temperature <= 250;",
+        target_code=exercise.start_method,
+        refactored_code=exercise.start_method,
         general_hint="Look at how the bounds are expressed.",
         targeted_hint="Can the condition be returned directly?",
     )
@@ -544,8 +566,8 @@ def test_hint_tree_passes_prompt_fields_to_llm_and_returns_tree(client, monkeypa
     response = client.post(
         "/hint_tree",
         json={
-            "exercise_id": exercise_id,
-            "submitted_code": "public static bool isOvenReady(int temperature) {}",
+            "exercise_id": exercise.id,
+            "submitted_code": exercise.start_method,
             "previous_code": "previous version",
             "hint_group": "group-a",
             "code_diagnosis": "correct",
@@ -560,13 +582,14 @@ def test_hint_tree_passes_prompt_fields_to_llm_and_returns_tree(client, monkeypa
     assert hint_node[0] == "Look at how the bounds are expressed."
     assert hint_node[2][0]["Tree"][0] == "Can the condition be returned directly?"
     assert hint_node[5]["title"] == "Use a range check"
+    assert hint_node[5]["refactored_code"] == exercise.start_method
     llm.request_structured_response.assert_called_once_with(
         "SUGGESTED",
         {
-            "submitted_code": "public static bool isOvenReady(int temperature) {}",
+            "submitted_code": exercise.start_method,
             "previous_code": "previous version",
-            "method_explanation": client.app.state.exercises[exercise_id].description,
-            "language": "C#",
+            "method_explanation": exercise.description,
+            "language": language_name,
             "hint_group": "group-a",
         },
     )
@@ -580,28 +603,29 @@ def test_hint_tree_passes_prompt_fields_to_llm_and_returns_tree(client, monkeypa
     ],
 )
 def test_notequiv_feedback_selects_llm_prompt_and_failure_text(
-    client, monkeypatch, hint_group, prompt_type, test_case_failure
+    client, monkeypatch, feedback_exercise, hint_group, prompt_type, test_case_failure
 ):
+    exercise, language_name = feedback_exercise
     llm = Mock()
     if prompt_type == "STEP_ERROR":
         llm.request_structured_response.return_value = StepErrorFeedback(
             summary="The else branch was lost.",
-            incorrect_code="if (condition1 && condition2) {}",
-            previous_code="if (condition1) {} else {}",
+            incorrect_code=exercise.start_method,
+            previous_code=exercise.start_method,
             explanation="The else branch was lost.",
             fix_suggestion="Preserve the else behavior when simplifying the conditions.",
         )
     else:
         llm.request_structured_response.return_value = SimpleError(
             summary="The else branch was lost.",
-            incorrect_code="if (condition1 && condition2) {}",
+            incorrect_code=exercise.start_method,
             failed_test="The false condition skips the required branch.",
             fix_suggestion="Preserve the else behavior when simplifying the conditions.",
         )
     monkeypatch.setattr(client.app.state, "client_wrapper", llm)
     payload = {
-        "exercise_id": _first_exercise(client).id,
-        "submitted_code": "public static bool isOvenReady(int temperature) {}",
+        "exercise_id": exercise.id,
+        "submitted_code": exercise.start_method,
         "previous_code": "previous version",
         "hint_group": hint_group,
     }
@@ -612,16 +636,16 @@ def test_notequiv_feedback_selects_llm_prompt_and_failure_text(
 
     assert response.status_code == 200
     assert response.json()["summary"] == "The else branch was lost."
-    assert response.json()["incorrect_code"] == "if (condition1 && condition2) {}"
+    assert response.json()["incorrect_code"] == exercise.start_method
     assert ("explanation" in response.json()) == (prompt_type == "STEP_ERROR")
     llm.request_structured_response.assert_called_once_with(
         prompt_type,
         {
             "previous_code": "previous version",
-            "submitted_code": "public static bool isOvenReady(int temperature) {}",
+            "submitted_code": exercise.start_method,
             "test_case_failure": test_case_failure,
-            "method_explanation": _first_exercise(client).description,
-            "language": "C#",
+            "method_explanation": exercise.description,
+            "language": language_name,
         },
     )
 

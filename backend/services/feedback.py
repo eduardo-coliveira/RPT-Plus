@@ -12,7 +12,12 @@ def build_prompt_context(request_data, exercise: Exercise) -> Dict:
         "submitted_code": request_data.submitted_code,
         "previous_code": request_data.previous_code,
         "method_explanation": exercise.description,
-        "language": "C#" if exercise.language == "csharp" else "Java",
+        # "language": "C#" if exercise.language == "csharp" else "Java",
+        "language": {
+            "csharp": "C#",
+            "java": "Java",
+            "python": "Python",
+        }[exercise.language],
     }
 
 

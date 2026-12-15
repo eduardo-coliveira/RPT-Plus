@@ -15,6 +15,13 @@ const exercises = [
   },
 ];
 
+const pythonExercise = {
+  id: '0.Oven.py',
+  language: 'python',
+  description: 'Check the oven temperature.',
+  start_method: 'def is_oven_ready(temperature):\n    ready = 150 <= temperature <= 250\n    return ready',
+};
+
 const hintTree = {
   Tree: [
     'Suggested Refactorings',
@@ -43,6 +50,7 @@ describe('exercise and hint workflows', () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    vi.stubEnv('BASE_URL', '/');
     document.body.innerHTML = `
       <div id="exerciseSelect"></div>
       <button id="runBtn"></button>
@@ -76,6 +84,7 @@ describe('exercise and hint workflows', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     document.body.innerHTML = '';
     delete window.currentUser;
     delete window.startApp;
@@ -224,6 +233,7 @@ describe('exercise and hint workflows', () => {
 
     await initializeRefactoringTutor();
     const selector = document.getElementById('exerciseSelect');
+    expect(selector.lastElementChild.textContent).toBe(`C#: ${csharpExercise.id}`);
     selector.value = csharpExercise.id;
     selector.dispatchEvent(new Event('input', { bubbles: true }));
 
@@ -231,6 +241,41 @@ describe('exercise and hint workflows', () => {
       expect(editor.session.setMode).toHaveBeenLastCalledWith('ace/mode/csharp');
       expect(editor.getValue()).toBe(csharpExercise.start_method);
     });
+    expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(0);
+  });
+
+  it('labels Python exercises and switches editor modes between Python and Java', async () => {
+    const { requests } = mockBackend({ exerciseData: [...exercises, pythonExercise] });
+    await initializeRefactoringTutor();
+    const selector = document.getElementById('exerciseSelect');
+    expect([...selector.children].map((option) => option.textContent)).toEqual([
+      `Java: ${exercises[0].id}`,
+      `Java: ${exercises[1].id}`,
+      `Python: ${pythonExercise.id}`,
+    ]);
+
+    selector.value = pythonExercise.id;
+    selector.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(editor.session.setMode).toHaveBeenLastCalledWith('ace/mode/python');
+      expect(editor.getValue()).toBe(pythonExercise.start_method);
+    });
+
+    selector.value = exercises[0].id;
+    selector.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(editor.session.setMode).toHaveBeenLastCalledWith('ace/mode/java');
+      expect(editor.getValue()).toBe(exercises[0].start_method);
+    });
+    expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(0);
+  });
+
+  it('initializes a Python-only catalog without diagnosing starter code', async () => {
+    const { requests } = mockBackend({ exerciseData: [pythonExercise] });
+    await initializeRefactoringTutor();
+    expect(document.getElementById('exerciseSelect').textContent).toBe(`Python: ${pythonExercise.id}`);
+    expect(editor.session.setMode).toHaveBeenLastCalledWith('ace/mode/python');
+    expect(editor.getValue()).toBe(pythonExercise.start_method);
     expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(0);
   });
 
@@ -297,6 +342,36 @@ describe('exercise and hint workflows', () => {
 
     await vi.waitFor(() => expect(requests.filter(({ url }) => url === '/hint_tree')).toHaveLength(1));
     expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(0);
+    await vi.waitFor(() => expect(document.querySelectorAll('.hint-block')).toHaveLength(2));
+  });
+
+  it('requests Python hints and preserves indentation in the displayed code', async () => {
+    const refactoredCode = 'def is_oven_ready(temperature):\n    return 150 <= temperature <= 250';
+    const pythonHintTree = structuredClone(hintTree);
+    pythonHintTree.Tree[2][0].Tree[5].refactored_code = refactoredCode;
+    const { requests } = mockBackend({
+      exerciseData: [pythonExercise],
+      hints: { hint_tree: pythonHintTree, suggestions: [] },
+    });
+    await startTutor(requests);
+    document.getElementById('gethinttree').click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.hint-block')).toHaveLength(2));
+    const hintRequest = requests.find(({ url }) => url === '/hint_tree');
+    expect(JSON.parse(hintRequest.options.body)).toMatchObject({
+      exercise_id: pythonExercise.id,
+      submitted_code: pythonExercise.start_method,
+    });
+    expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(0);
+    const hint = document.querySelector('.hint-block');
+    const expandButton = hint.querySelector('md-text-button');
+    const targetedHint = [...hint.querySelectorAll('p')].find(
+      (element) => element.textContent === 'Try returning early',
+    );
+    expandButton.click();
+    await vi.waitFor(() => expect(targetedHint.style.display).toBe('block'));
+    expandButton.click();
+    await vi.waitFor(() => expect(hint.querySelector('pre').style.display).toBe('block'));
+    expect(hint.querySelector('pre code').textContent).toBe(refactoredCode);
   });
 
   it('shows a timeout message, and diagnoses the same code again on retry', async () => {
@@ -309,14 +384,19 @@ describe('exercise and hint workflows', () => {
     document.getElementById('runBtn').click();
     await vi.waitFor(() => {
       expect(document.getElementById('feedbackContainer').textContent).toContain(
-        'Timeout error when compiling code. Try again.',
+        'Timeout error when compiling code. Try again!',
       );
     });
     expect(requests.some(({ url }) => url === '/log_action')).toBe(false);
     expect(document.getElementById('loadingSpinner').style.display).toBe('none');
 
     document.getElementById('runBtn').click();
-    await vi.waitFor(() => expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(2));
+    await vi.waitFor(() => {
+      expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(2);
+      expect(document.getElementById('feedbackContainer').textContent).toContain(
+        'No structural changes were found.',
+      );
+    });
     expect(document.getElementById('feedbackContainer').textContent).not.toContain("You haven't changed the code.");
   });
 
@@ -330,7 +410,7 @@ describe('exercise and hint workflows', () => {
     document.getElementById('gethinttree').click();
     await vi.waitFor(() => {
       expect(document.getElementById('feedbackContainer').textContent).toContain(
-        'Timeout error when compiling code. Try again.',
+        'Timeout error when compiling code. Try again!',
       );
     });
     expect(requests.some(({ url }) => url === '/hint_tree')).toBe(false);
@@ -338,6 +418,7 @@ describe('exercise and hint workflows', () => {
     document.getElementById('gethinttree').click();
     await vi.waitFor(() => expect(requests.filter(({ url }) => url === '/hint_tree')).toHaveLength(1));
     expect(requests.filter(({ url }) => url === '/diagnose')).toHaveLength(2);
+    await vi.waitFor(() => expect(document.querySelectorAll('.hint-block')).toHaveLength(2));
   });
 
   it('does not request quality hints when the diagnosis is not equivalent', async () => {
@@ -774,17 +855,24 @@ describe('exercise and hint workflows', () => {
     expect(diagnoseLogs()).toHaveLength(1);
   });
 
-  it('renders structured step feedback without showing its classification', async () => {
+  it.each([
+    ['Java', exercises, 'changed code', 'if (condition) {} else {}', 'if (condition) {}'],
+    ['Python', [pythonExercise], 'def is_oven_ready(t):\n    return False',
+      'if ready:\n    bake()\nelse:\n    wait()', 'if ready:\n    bake()'],
+  ])('renders structured %s step feedback without showing its classification', async (
+    _language, exerciseData, submittedCode, previousCode, incorrectCode,
+  ) => {
     const structuredFeedback = {
       classification: 'Refactoring misconception',
       summary: 'The refactoring removed the else behavior.',
       explanation: 'The refactoring removed the else behavior.',
-      previous_code: 'if (condition) {} else {}',
-      incorrect_code: 'if (condition) {}',
+      previous_code: previousCode,
+      incorrect_code: incorrectCode,
       failed_test: 'The false condition now skips the required behavior.',
       fix_suggestion: 'Preserve both branches when simplifying the condition.',
     };
     const { requests } = mockBackend({
+      exerciseData,
       diagnoses: [
         {
           status: 'notequiv',
@@ -798,7 +886,7 @@ describe('exercise and hint workflows', () => {
     });
 
     await startTutor(requests);
-    editor.setValue('changed code');
+    editor.setValue(submittedCode);
     document.getElementById('runBtn').click();
 
     await vi.waitFor(() => {
@@ -818,7 +906,12 @@ describe('exercise and hint workflows', () => {
       structuredFeedback.fix_suggestion,
     );
     expect(document.querySelector('#feedbackContainer md-text-button')).toBeNull();
-    expect(requests.some(({ url }) => url === '/notequiv_feedback')).toBe(true);
+    const feedbackRequest = requests.find(({ url }) => url === '/notequiv_feedback');
+    expect(JSON.parse(feedbackRequest.options.body)).toMatchObject({
+      exercise_id: exerciseData[0].id,
+      submitted_code: submittedCode,
+      previous_code: exerciseData[0].start_method,
+    });
     await vi.waitFor(() => {
       const loggedActions = requests
         .filter(({ url }) => url === '/log_action')
@@ -827,16 +920,21 @@ describe('exercise and hint workflows', () => {
         action: 'SeeFixSuggestion',
         code_status: 'notequiv',
         feedback: structuredFeedback.fix_suggestion,
-        current_code: 'changed code',
-        previous_code: exercises[0].start_method,
-        last_correct_code: exercises[0].start_method,
+        current_code: submittedCode,
+        previous_code: exerciseData[0].start_method,
+        last_correct_code: exerciseData[0].start_method,
       });
     });
   });
 
-  it('renders refactoring feedback for behavior-preserving code', async () => {
-    const submittedCode = 'public static boolean isOvenReady(int temperature) { return temperature >= 150; }';
+  it.each([
+    ['Java', exercises, 'public static boolean isOvenReady(int temperature) { return temperature >= 150; }'],
+    ['Python', [pythonExercise], 'def is_oven_ready(temperature):\n    return 150 <= temperature <= 250'],
+  ])('renders refactoring feedback for behavior-preserving %s code', async (
+    _language, exerciseData, submittedCode,
+  ) => {
     const { requests } = mockBackend({
+      exerciseData,
       diagnoses: [{ status: 'correct' }],
       correctFeedback: {
         present_refactorings: true,
@@ -860,9 +958,9 @@ describe('exercise and hint workflows', () => {
 
     const feedbackRequest = requests.find(({ url }) => url === '/correct_feedback');
     expect(JSON.parse(feedbackRequest.options.body)).toMatchObject({
-      exercise_id: exercises[0].id,
+      exercise_id: exerciseData[0].id,
       submitted_code: submittedCode,
-      previous_code: exercises[0].start_method,
+      previous_code: exerciseData[0].start_method,
     });
     const loggedAction = JSON.parse(requests.find(({ url }) => url === '/log_action').options.body);
     expect(loggedAction).toMatchObject({

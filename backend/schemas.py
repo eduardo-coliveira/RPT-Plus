@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 class CodeRequest(BaseModel):
     code: str
-    language: Literal["java", "csharp"] = "csharp"
+    language: Literal["java", "csharp", "python"] = "csharp"
     
 class ExerciseTest(BaseModel):
     inputs: List[Any]
@@ -14,7 +14,7 @@ class ExerciseTest(BaseModel):
 
 class Exercise(BaseModel):
     id: str
-    language: Literal["java", "csharp"]
+    language: Literal["java", "csharp", "python"]
     parameters: int
     description: str
     start_method: str

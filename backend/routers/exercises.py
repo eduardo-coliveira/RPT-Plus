@@ -11,6 +11,7 @@ router = APIRouter()
 EXERCISE_PATHS = {
     "java": Path(__file__).resolve().parents[2] / "exercise_data" / "exercises_java.json",
     "csharp": Path(__file__).resolve().parents[2] / "exercise_data" / "exercises_csharp.json",
+    "python": Path(__file__).resolve().parents[2] / "exercise_data" / "exercises_python.json",
     # "csharp": Path(__file__).resolve().parents[2] / "exercise_data" / "exercises_original_rpt_csharp.json",
 }
 

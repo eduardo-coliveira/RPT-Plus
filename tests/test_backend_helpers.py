@@ -1,9 +1,18 @@
+import subprocess
+import sys
+
+import pytest
+
+from backend.routers.exercises import load_exercise_catalog
+from backend.schemas import Exercise
 from backend.services.feedback import build_hint_tree
 from backend.services.diagnosis import (
     build_csharp_execution_harness,
     build_csharp_test_runner_code,
     build_java_execution_harness,
     build_java_test_runner_code,
+    build_execution_harness,
+    interpret_execution_result,
     parse_test_result_line,
 )
 
@@ -65,6 +74,157 @@ def test_parse_test_output_extracts_fields_and_rejects_invalid_lines():
         "actual": "8",
     }
     assert parse_test_result_line("not a test result") is None
+
+
+@pytest.fixture(params=["java", "csharp", "python"])
+def diagnosis_exercise(request):
+    return Exercise(
+        id="answer",
+        language=request.param,
+        parameters=1,
+        description="Return a value.",
+        start_method="",
+        call_method="answer",
+        result_type="int",
+        tests=[
+            {"inputs": [1], "expected": True},
+            {"inputs": [2], "expected": 2.0},
+        ],
+    )
+
+
+def test_diagnosis_accepts_complete_results_and_ignores_regular_output(diagnosis_exercise):
+    assert interpret_execution_result(
+        {
+            "status": {"id": 3},
+            "stdout": "debug output\nTEST_RESULT:1|expected=2.0|actual=2\n"
+            "TEST_RESULT:0|expected=true|actual=True",
+        },
+        diagnosis_exercise,
+    ) == {"status": "correct"}
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_status"),
+    [
+        (5, "timeout"), (7, "notequiv"), (11, "notequiv"), (12, "notequiv"),
+        (13, "error"), (14, "error"), (None, "error"), (0, "error"),
+    ],
+)
+def test_diagnosis_rejects_unsuccessful_execution_even_with_passing_output(
+    diagnosis_exercise, status, expected_status
+):
+    result = interpret_execution_result(
+        {
+            "status": {"id": status},
+            "stdout": "TEST_RESULT:0|expected=true|actual=true",
+            "stderr": "execution failed",
+        },
+        diagnosis_exercise,
+    )
+    assert result["status"] == expected_status
+    assert "execution failed" in result.get("reason", result.get("message", ""))
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        "TEST_RESULT:0|expected=true|actual=true",
+        "TEST_RESULT:0|expected=true|actual=true\nTEST_RESULT:0|expected=true|actual=true",
+        "TEST_RESULT:2|expected=2|actual=2",
+    ],
+    ids=["missing-result", "duplicate-result", "out-of-range-result"],
+)
+def test_diagnosis_rejects_incomplete_or_invalid_indices(diagnosis_exercise, stdout):
+    result = interpret_execution_result(
+        {"status": {"id": 3}, "stdout": stdout}, diagnosis_exercise
+    )
+    assert result["status"] == "error"
+    assert result["message"]
+
+
+def test_diagnosis_uses_catalog_expected_value(diagnosis_exercise):
+    result = interpret_execution_result(
+        {"status": {"id": 3}, "stdout": "TEST_RESULT:0|expected=false|actual=false"},
+        diagnosis_exercise,
+    )
+    assert result["status"] == "notequiv"
+    assert result["expected"].lower() == "true"
+    assert result["actual"] == "false"
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_status"),
+    [
+        ({}, "error"),
+        ({"status": None}, "error"),
+        ({"status": {"id": 3}, "exit_code": 1}, "notequiv"),
+    ],
+)
+def test_diagnosis_does_not_assume_success(diagnosis_exercise, metadata, expected_status):
+    result = interpret_execution_result(
+        {
+            **metadata,
+            "stdout": "TEST_RESULT:0|expected=true|actual=true\n"
+            "TEST_RESULT:1|expected=2.0|actual=2",
+        },
+        diagnosis_exercise,
+    )
+    assert result["status"] == expected_status
+
+
+@pytest.mark.parametrize(
+    ("code", "error_type"),
+    [
+        ("def answer(:\n    pass", "SyntaxError"),
+        ("def answer(value):\nreturn value", "IndentationError"),
+        ("def answer(value):\n\tif value:\n        return value", "TabError"),
+    ],
+    ids=["syntax-error", "indentation-error", "tab-error"],
+)
+def test_python_harness_reports_syntax_errors(code, error_type):
+    exercise = load_exercise_catalog("python")["0.Oven.py"]
+    execution = subprocess.run(
+        [sys.executable, "-I", "-c", build_execution_harness(code, exercise)],
+        capture_output=True, text=True, timeout=5,
+    )
+    result = interpret_execution_result(
+        {"status": {"id": 3 if execution.returncode == 0 else 11},
+         "stdout": execution.stdout, "stderr": execution.stderr},
+        exercise,
+    )
+    assert result["status"] == "compile_error"
+    assert error_type in result["message"]
+
+
+def test_python_harness_partial_runtime_failure_is_not_correct():
+    exercise = load_exercise_catalog("python")["0.Oven.py"]
+    code = "def is_oven_ready(t):\n    if t == -1: return False\n    raise ValueError('bad')"
+    execution = subprocess.run(
+        [sys.executable, "-I", "-c", build_execution_harness(code, exercise)],
+        capture_output=True, text=True, timeout=5,
+    )
+    assert execution.returncode != 0
+    assert len(execution.stdout.splitlines()) == 1
+    result = interpret_execution_result(
+        {"status": {"id": 11}, "stdout": execution.stdout, "stderr": execution.stderr},
+        exercise,
+    )
+    assert result["status"] == "notequiv"
+    assert "ValueError: bad" in result["reason"]
+
+
+def test_python_harness_runs_all_catalog_tests():
+    for exercise in load_exercise_catalog("python").values():
+        execution = subprocess.run(
+            [sys.executable, "-I", "-c", build_execution_harness(exercise.start_method, exercise)],
+            capture_output=True, text=True, timeout=5,
+        )
+        assert execution.returncode == 0, execution.stderr
+        assert len(execution.stdout.splitlines()) == len(exercise.tests)
+        assert interpret_execution_result(
+            {"status": {"id": 3}, "stdout": execution.stdout}, exercise
+        ) == {"status": "correct"}
 
 
 def test_build_hint_tree_links_hints_code_and_sibling_suggestions():

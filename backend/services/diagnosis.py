@@ -7,6 +7,8 @@ from typing import Any, Dict, List
 
 from backend.schemas import Exercise, ExerciseTest
 
+PYTHON_SYNTAX_ERROR_MARKER = "RPT_PYTHON_SYNTAX_ERROR"
+
 
 def build_java_execution_harness(user_code: str, test_code: str) -> str:
     """Put submitted code and tests in an executable Java class."""
@@ -105,6 +107,10 @@ def build_execution_harness(user_code: str, exercise: Exercise) -> str:
     if exercise.language == "csharp":
         test_code = build_csharp_test_runner_code(exercise.call_method, exercise.tests)
         return build_csharp_execution_harness(user_code, test_code)
+    if exercise.language == "python":
+        return build_python_execution_harness(
+            user_code, exercise.call_method, exercise.tests
+        )
     raise ValueError(f"Unsupported exercise language: {exercise.language}")
 
 
@@ -132,41 +138,79 @@ def interpret_execution_result(judge_result: Dict, exercise: Exercise) -> Dict:
     stderr = judge_result.get("stderr") or ""
     error_output = judge_result.get("compile_output", "") or stderr
 
-    status_id = judge_result.get("status", {}).get("id", 3)
+    status = judge_result.get("status") or {}
+    status_id = status.get("id")
     if status_id == 6:
         return {"status": "compile_error", "message": error_output}
+    # if status_id == 5:
+    #    return {"status": "timeout", "message": error_output or "Execution time limit exceeded."}
+    if status_id in {4, 5, 7, 8, 9, 10, 11, 12}:
+        return {
+            "status": "notequiv",
+            "reason": error_output or status.get("description") or "Execution failed.",
+            "expected": "N/A",
+            "actual": "N/A",
+        }
+    if status_id != 3:
+        return {
+            "status": "error",
+            "message": error_output or status.get("description") or f"Unexpected Judge0 status: {status_id}",
+        }
+    if exercise.language == "python" and PYTHON_SYNTAX_ERROR_MARKER in output.splitlines():
+        return {"status": "compile_error", "message": error_output}
+    if judge_result.get("exit_code") not in (None, 0):
+        return {
+            "status": "notequiv",
+            "reason": error_output or f"Program exited with code {judge_result['exit_code']}.",
+            "expected": "N/A",
+            "actual": "N/A",
+        }
 
-    test_results_found = False
+    received_indices = set()
     for line in output.splitlines():
         if line.startswith("TEST_RESULT:"):
-            test_results_found = True
             match = parse_test_result_line(line)
             if not match:
                 return {
                     "status": "notequiv",
-                    "reason": stderr,
+                    "reason": stderr or "Malformed test result output.",
                     "expected": "N/A",
                     "actual": "N/A",
                 }
 
-            if not _test_values_equal(match["expected"], match["actual"]):
-                test = exercise.tests[match["index"]]
+            index = match["index"]
+            if not 0 <= index < len(exercise.tests):
+                return {"status": "error", "message": f"Invalid test result index: {index}"}
+            if index in received_indices:
+                return {"status": "error", "message": f"Duplicate test result index: {index}"}
+            received_indices.add(index)
+
+            test = exercise.tests[index]
+            expected = str(_test_value(test, "expected"))
+            # Preserve the harness's display formatting only when it matches the catalog.
+            if _test_values_equal(expected, match["expected"]):
+                expected = match["expected"]
+            if not _test_values_equal(expected, match["actual"]):
                 inputs = _test_value(test, "inputs")
                 return {
                     "status": "notequiv",
                     "call": f'{exercise.call_method}({", ".join(map(str, inputs))})',
-                    "expected": match["expected"],
+                    "expected": expected,
                     "actual": match["actual"],
-                    # "reason": f"Expected {match['expected']}, got {match['actual']}",
-                    "reason": f"{exercise.call_method}({", ".join(map(str, inputs))}) expected {match['expected']}, got {match['actual']}"
+                    "reason": f'{exercise.call_method}({", ".join(map(str, inputs))}) expected {expected}, got {match["actual"]}',
                 }
 
-    if not test_results_found:
+    if not received_indices:
         return {
             "status": "notequiv",
-            "reason": stderr,
+            "reason": stderr or "No test results were produced.",
             "expected": "N/A",
             "actual": "N/A",
+        }
+    if received_indices != set(range(len(exercise.tests))):
+        return {
+            "status": "error",
+            "message": f"Incomplete test results: received {len(received_indices)} of {len(exercise.tests)}.",
         }
 
     return {"status": "correct"}
@@ -180,6 +224,29 @@ def _test_values_equal(expected: str, actual: str) -> bool:
     except InvalidOperation:
         return expected == actual
 
+
+def build_python_execution_harness(user_code: str, call_method: str, tests: List[ExerciseTest]) -> str:
+    """Compile and run the submission using the execution environment's Python."""
+
+    lines = [
+        "try:",
+        f"    _rpt_submission = compile({user_code!r}, '<submission>', 'exec')",
+        "except SyntaxError:",
+        "    import traceback",
+        "    traceback.print_exc()",
+        f"    print({PYTHON_SYNTAX_ERROR_MARKER!r})",
+        "    raise SystemExit(0)",
+        "exec(_rpt_submission, globals())",
+        "",
+    ]
+    for index, test in enumerate(tests):
+        inputs = _test_value(test, "inputs")
+        expected = _test_value(test, "expected")
+        prefix = f"TEST_RESULT:{index}|expected={expected}|actual="
+        lines.append(
+            f"print({prefix!r} + str({call_method}(*{inputs!r})))"
+        )
+    return "\n".join(lines)
 
 # Compatibility aliases for callers outside the renamed service surface.
 build_java_program = build_java_execution_harness

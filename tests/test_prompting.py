@@ -56,7 +56,17 @@ def test_call_renders_csharp_language_in_prompt():
 
 
 @pytest.mark.parametrize("prompt_type", ["ERROR", "PRESENT", "SUGGESTED", "STEP_ERROR"])
-def test_all_prompt_types_render_with_language_and_code_context(prompt_type):
+@pytest.mark.parametrize(
+    ("language", "previous_code", "submitted_code"),
+    [
+        ("C#", "return true;", "return false;"),
+        ("Java", "return true;", "return false;"),
+        ("Python", "def ready():\n    return True", "def ready():\n    return False"),
+    ],
+)
+def test_all_prompt_types_render_with_language_and_code_context(
+    prompt_type, language, previous_code, submitted_code
+):
     create = Mock(return_value=object())
     wrapper = StructuredOutputClient(
         make_client(create),
@@ -66,16 +76,17 @@ def test_all_prompt_types_render_with_language_and_code_context(prompt_type):
     wrapper.request_structured_response(
         prompt_type,
         {
-            "language": "C#",
-            "previous_code": "return true;",
-            "submitted_code": "return false;",
+            "language": language,
+            "previous_code": previous_code,
+            "submitted_code": submitted_code,
             "method_explanation": "Checks a condition.",
             "test_case_failure": "Expected true.",
         },
     )
 
-    if prompt_type != "ERROR":
-        assert "C#" in create.call_args.kwargs["messages"][0]["content"] or "C#" in create.call_args.kwargs["messages"][1]["content"]
+    content = "\n".join(message["content"] for message in create.call_args.kwargs["messages"])
+    assert language in content
+    assert submitted_code in content
 
 
 def test_call_rejects_unknown_prompt_type_without_calling_client():

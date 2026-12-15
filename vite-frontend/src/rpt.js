@@ -3,6 +3,8 @@
 import * as rptApi from './rptApi.js';
 import * as rptView from './rptView.js';
 
+const languageNames = { csharp: 'C#', java: 'Java', python: 'Python' };
+
 const workflowState = {
   availableExercises: [],
   selectedExerciseId: '1.even',
@@ -113,7 +115,7 @@ async function loadExerciseCatalog() {
   workflowState.availableExercises.forEach((exercise) => {
     const option = document.createElement('md-select-option');
     option.value = exercise.id;
-    const languageName = exercise.language === 'csharp' ? 'C#' : 'Java';
+    const languageName = languageNames[exercise.language];
     option.textContent = `${languageName}: ${exercise.id}`;
     if (exercise.id === workflowState.selectedExerciseId) option.setAttribute('selected', 'true');
     select.appendChild(option);
@@ -135,7 +137,7 @@ async function loadExerciseById(exerciseId) {
   const exercise = await rptApi.fetchExerciseById(exerciseId);
   document.getElementById('exname').textContent = `Exercise ${exercise.id}`;
   document.getElementById('exdesc').textContent = exercise.description;
-  editor.session?.setMode(`ace/mode/${exercise.language === 'csharp' ? 'csharp' : 'java'}`);
+  editor.session?.setMode(`ace/mode/${exercise.language}`);
 
   workflowState.starterCode = exercise.start_method;
   workflowState.submittedCode = exercise.start_method;
