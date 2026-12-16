@@ -29,8 +29,8 @@ def create_app() -> FastAPI:
         app.state.authenticated_sessions = {}
         app.state.user_lock = RLock()
         # app.state.exercises = exercises.load_exercise_catalog()
-        # app.state.exercises = exercises.load_exercise_catalog("csharp")
-        app.state.exercises = exercises.load_exercise_catalog("python")
+        app.state.exercises = exercises.load_exercise_catalog("csharp")
+        # app.state.exercises = exercises.load_exercise_catalog("python")
         app.state.llm_config = LLMConfig.from_env()
         app.state.client_wrapper = create_llm_client(app.state.llm_config)
         initialize_database(app.state.database_config)
